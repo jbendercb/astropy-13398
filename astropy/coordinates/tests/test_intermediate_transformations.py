@@ -806,6 +806,133 @@ def test_straight_overhead():
     assert_allclose(hd.dec, 52*u.deg, atol=1*u.uas, rtol=0)
 
 
+def test_itrs_straight_overhead():
+    """
+    Test ITRS to AltAz/HADec transformations for an object straight overhead.
+
+    This is a more direct approach that stays entirely within the ITRS and
+    merely converts between ITRS, AltAz, and HADec coordinates.
+    """
+    t = Time('J2010')
+    obj = EarthLocation(-1*u.deg, 52*u.deg, height=10.*u.km)
+    home = EarthLocation(-1*u.deg, 52*u.deg, height=0.*u.km)
+
+    # Get the ITRS position of the object
+    obj_itrs = obj.get_itrs(t)
+
+    # Transform directly to AltAz - should be straight overhead
+    aa = obj_itrs.transform_to(AltAz(obstime=t, location=home))
+    assert_allclose(aa.alt, 90*u.deg, atol=1*u.arcsec, rtol=0)
+
+    # Transform directly to HADec
+    hd = obj_itrs.transform_to(HADec(obstime=t, location=home))
+    assert_allclose(hd.ha, 0*u.hourangle, atol=1*u.arcsec, rtol=0)
+    assert_allclose(hd.dec, 52*u.deg, atol=1*u.arcsec, rtol=0)
+
+    # Test round-tripping: ITRS -> AltAz -> ITRS
+    aa_frame = AltAz(obstime=t, location=home)
+    itrs_back = aa.transform_to(ITRS(obstime=t))
+    assert_allclose(itrs_back.cartesian.xyz, obj_itrs.cartesian.xyz, atol=1*u.mm)
+
+    # Test round-tripping: ITRS -> HADec -> ITRS
+    hd_frame = HADec(obstime=t, location=home)
+    itrs_back_hd = hd.transform_to(ITRS(obstime=t))
+    assert_allclose(itrs_back_hd.cartesian.xyz, obj_itrs.cartesian.xyz, atol=1*u.mm)
+
+
+def test_itrs_topo_to_altaz_with_refraction():
+    """
+    Test ITRS to AltAz transformation with refraction.
+    """
+    t = Time('J2010')
+    obj = EarthLocation(-1*u.deg, 52*u.deg, height=10.*u.km)
+    home = EarthLocation(-1*u.deg, 52*u.deg, height=0.*u.km)
+
+    # Get the ITRS position of the object
+    obj_itrs = obj.get_itrs(t)
+
+    # Transform to AltAz without refraction
+    aa_no_refr = obj_itrs.transform_to(AltAz(obstime=t, location=home))
+
+    # Transform to AltAz with refraction
+    aa_with_refr = obj_itrs.transform_to(AltAz(obstime=t, location=home,
+                                                pressure=1000*u.hPa,
+                                                temperature=10*u.deg_C,
+                                                relative_humidity=0.5))
+
+    # With refraction, the apparent altitude should be slightly higher
+    # (refraction bends light downward, making objects appear higher)
+    # For an object at 90 deg altitude, refraction should be essentially zero
+    assert_allclose(aa_no_refr.alt, 90*u.deg, atol=1*u.arcsec, rtol=0)
+    assert_allclose(aa_with_refr.alt, 90*u.deg, atol=1*u.arcsec, rtol=0)
+
+    # Test round-tripping with refraction
+    itrs_back = aa_with_refr.transform_to(ITRS(obstime=t))
+    assert_allclose(itrs_back.cartesian.xyz, obj_itrs.cartesian.xyz, atol=1*u.m)
+
+
+def test_itrs_topo_to_hadec_with_refraction():
+    """
+    Test ITRS to HADec transformation with refraction.
+    """
+    t = Time('J2010')
+    obj = EarthLocation(-1*u.deg, 52*u.deg, height=10.*u.km)
+    home = EarthLocation(-1*u.deg, 52*u.deg, height=0.*u.km)
+
+    # Get the ITRS position of the object
+    obj_itrs = obj.get_itrs(t)
+
+    # Transform to HADec without refraction
+    hd_no_refr = obj_itrs.transform_to(HADec(obstime=t, location=home))
+
+    # Transform to HADec with refraction
+    hd_with_refr = obj_itrs.transform_to(HADec(obstime=t, location=home,
+                                                pressure=1000*u.hPa,
+                                                temperature=10*u.deg_C,
+                                                relative_humidity=0.5))
+
+    # For an object at the zenith, refraction should be essentially zero
+    assert_allclose(hd_no_refr.ha, 0*u.hourangle, atol=1*u.arcsec, rtol=0)
+    assert_allclose(hd_no_refr.dec, 52*u.deg, atol=1*u.arcsec, rtol=0)
+    assert_allclose(hd_with_refr.ha, 0*u.hourangle, atol=1*u.arcsec, rtol=0)
+    assert_allclose(hd_with_refr.dec, 52*u.deg, atol=1*u.arcsec, rtol=0)
+
+    # Test round-tripping with refraction
+    itrs_back = hd_with_refr.transform_to(ITRS(obstime=t))
+    assert_allclose(itrs_back.cartesian.xyz, obj_itrs.cartesian.xyz, atol=1*u.m)
+
+
+def test_cirs_itrs_topo():
+    """
+    Test that CIRS and ITRS topocentric transformations are consistent.
+    """
+    t = Time('J2010')
+    obj = EarthLocation(-1*u.deg, 52*u.deg, height=10.*u.km)
+    home = EarthLocation(-1*u.deg, 52*u.deg, height=0.*u.km)
+
+    # Get the ITRS position of the object
+    obj_itrs = obj.get_itrs(t)
+
+    # Transform ITRS directly to AltAz
+    aa_from_itrs = obj_itrs.transform_to(AltAz(obstime=t, location=home))
+
+    # Transform ITRS to CIRS (topocentric) then to AltAz
+    # First get geocentric CIRS
+    cirs_geo = obj_itrs.transform_to(CIRS(obstime=t))
+    # Get the geocentric CIRS position of the observatory
+    obsrepr = home.get_itrs(t).transform_to(CIRS(obstime=t)).cartesian
+    # Topocentric CIRS position
+    cirs_repr = cirs_geo.cartesian - obsrepr
+    topocentric_cirs_frame = CIRS(obstime=t, location=home)
+    cirs_topo = topocentric_cirs_frame.realize_frame(cirs_repr)
+    aa_from_cirs = cirs_topo.transform_to(AltAz(obstime=t, location=home))
+
+    # The direct ITRS->AltAz and CIRS->AltAz should give similar results
+    # (within the precision of the different approaches)
+    assert_allclose(aa_from_itrs.alt, aa_from_cirs.alt, atol=1*u.arcsec)
+    assert_allclose(aa_from_itrs.az, aa_from_cirs.az, atol=1*u.arcsec)
+
+
 def jplephem_ge(minversion):
     """Check if jplephem is installed and has version >= minversion."""
     # This is a separate routine since somehow with pyinstaller the stanza
